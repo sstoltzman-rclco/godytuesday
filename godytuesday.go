@@ -6,6 +6,8 @@ package godytuesday
 
 import (
 	"context"
+	"fmt"
+	"strings"
 	"time"
 
 	"github.com/go-gota/gota/dataframe"
@@ -77,68 +79,112 @@ func applyOptions(opts []Option) *config {
 // Load fetches all datasets for the given date and returns them as a map
 // of DataFrames keyed by filename (without extension).
 func Load(ctx context.Context, date string, opts ...Option) (map[string]*dataframe.DataFrame, error) {
-	// TODO: implement
-	_ = applyOptions(opts)
-	_ = ctx
-	_ = date
-	return nil, errNotImplemented
+	if err := validateDate(date); err != nil {
+		return nil, fmt.Errorf("load: %w", err)
+	}
+	cfg := applyOptions(opts)
+	client := defaultClient(cfg)
+	return downloadAllFiles(ctx, client, cfg, date)
 }
 
 // LoadByWeek fetches datasets by year and ISO week number.
 func LoadByWeek(ctx context.Context, year, week int, opts ...Option) (map[string]*dataframe.DataFrame, error) {
-	// TODO: implement
-	_ = applyOptions(opts)
-	_ = ctx
-	_ = year
-	_ = week
-	return nil, errNotImplemented
+	date, err := dateFromYearWeek(year, week)
+	if err != nil {
+		return nil, fmt.Errorf("load by week: %w", err)
+	}
+	cfg := applyOptions(opts)
+	client := defaultClient(cfg)
+	return downloadAllFiles(ctx, client, cfg, date)
 }
 
 // Available returns all available datasets grouped by year.
-func Available(ctx context.Context) (map[int][]Dataset, error) {
-	// TODO: implement
-	_ = ctx
-	return nil, errNotImplemented
+func Available(ctx context.Context, opts ...Option) (map[int][]Dataset, error) {
+	cfg := applyOptions(opts)
+	client := defaultClient(cfg)
+
+	years, err := fetchAvailableYears(ctx, client)
+	if err != nil {
+		return nil, fmt.Errorf("available: %w", err)
+	}
+
+	result := make(map[int][]Dataset, len(years))
+	for _, y := range years {
+		datasets, err := fetchDatasets(ctx, client, y)
+		if err != nil {
+			return nil, fmt.Errorf("available year %d: %w", y, err)
+		}
+		result[y] = datasets
+	}
+	return result, nil
 }
 
 // Datasets returns available datasets for a specific year.
-func Datasets(ctx context.Context, year int) ([]Dataset, error) {
-	// TODO: implement
-	_ = ctx
-	_ = year
-	return nil, errNotImplemented
+func Datasets(ctx context.Context, year int, opts ...Option) ([]Dataset, error) {
+	cfg := applyOptions(opts)
+	client := defaultClient(cfg)
+	datasets, err := fetchDatasets(ctx, client, year)
+	if err != nil {
+		return nil, fmt.Errorf("datasets: %w", err)
+	}
+	return datasets, nil
 }
 
 // DownloadFile downloads a single file from a dataset and returns it as a DataFrame.
 func DownloadFile(ctx context.Context, date, filename string, opts ...Option) (*dataframe.DataFrame, error) {
-	// TODO: implement
-	_ = applyOptions(opts)
-	_ = ctx
-	_ = date
-	_ = filename
-	return nil, errNotImplemented
+	if err := validateDate(date); err != nil {
+		return nil, fmt.Errorf("download file: %w", err)
+	}
+	cfg := applyOptions(opts)
+	client := defaultClient(cfg)
+	return downloadAndParse(ctx, client, cfg, date, filename)
 }
 
 // Download downloads all files for a dataset date.
 func Download(ctx context.Context, date string, opts ...Option) (map[string]*dataframe.DataFrame, error) {
-	// TODO: implement
-	_ = applyOptions(opts)
-	_ = ctx
-	_ = date
-	return nil, errNotImplemented
+	if err := validateDate(date); err != nil {
+		return nil, fmt.Errorf("download: %w", err)
+	}
+	cfg := applyOptions(opts)
+	client := defaultClient(cfg)
+	return downloadAllFiles(ctx, client, cfg, date)
 }
 
 // Readme fetches the readme content for a dataset date.
-func Readme(ctx context.Context, date string) (string, error) {
-	// TODO: implement
-	_ = ctx
-	_ = date
-	return "", errNotImplemented
+func Readme(ctx context.Context, date string, opts ...Option) (string, error) {
+	if err := validateDate(date); err != nil {
+		return "", fmt.Errorf("readme: %w", err)
+	}
+	cfg := applyOptions(opts)
+	client := defaultClient(cfg)
+
+	// Try readme.md first, then README.md
+	for _, name := range []string{"readme.md", "README.md"} {
+		data, err := downloadFile(ctx, client, cfg, date, name)
+		if err != nil {
+			if strings.Contains(err.Error(), "404") || strings.Contains(err.Error(), "not found") {
+				continue
+			}
+			return "", fmt.Errorf("fetching readme: %w", err)
+		}
+		return string(data), nil
+	}
+	return "", fmt.Errorf("no readme found for %s", date)
 }
 
 // CheckRateLimit returns the current GitHub API rate limit status.
-func CheckRateLimit(ctx context.Context) (*RateLimit, error) {
-	// TODO: implement
-	_ = ctx
-	return nil, errNotImplemented
+func CheckRateLimit(ctx context.Context, opts ...Option) (*RateLimit, error) {
+	cfg := applyOptions(opts)
+	client := defaultClient(cfg)
+
+	info, err := client.getRateLimit(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("check rate limit: %w", err)
+	}
+
+	return &RateLimit{
+		Remaining: info.Remaining,
+		Limit:     info.Limit,
+		ResetAt:   info.ResetAt,
+	}, nil
 }

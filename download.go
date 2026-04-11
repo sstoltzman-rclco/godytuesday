@@ -2,6 +2,7 @@ package godytuesday
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 
@@ -24,9 +25,32 @@ func parseDataFrame(filename string, data []byte) (*dataframe.DataFrame, error) 
 			return nil, fmt.Errorf("parsing TSV %s: %w", filename, df.Err)
 		}
 		return &df, nil
+	case ".json":
+		df, err := parseJSON(data)
+		if err != nil {
+			return nil, fmt.Errorf("parsing JSON %s: %w", filename, err)
+		}
+		return df, nil
 	default:
 		return nil, fmt.Errorf("unsupported file format: %s", ext)
 	}
+}
+
+// parseJSON attempts to parse JSON data as an array of objects into a DataFrame.
+func parseJSON(data []byte) (*dataframe.DataFrame, error) {
+	var records []map[string]interface{}
+	if err := json.Unmarshal(data, &records); err != nil {
+		return nil, fmt.Errorf("unmarshaling JSON array: %w", err)
+	}
+	if len(records) == 0 {
+		df := dataframe.New()
+		return &df, nil
+	}
+	df := dataframe.LoadMaps(records)
+	if df.Err != nil {
+		return nil, df.Err
+	}
+	return &df, nil
 }
 
 // fileExt returns the file extension including the dot.
@@ -48,11 +72,87 @@ func fileBaseName(name string) string {
 	return name[:len(name)-len(ext)]
 }
 
-// downloadRawFile fetches a raw file from GitHub.
-func downloadRawFile(ctx context.Context, client *Client, url string) ([]byte, error) {
-	// TODO: implement HTTP GET with auth headers
-	_ = ctx
-	_ = client
-	_ = url
-	return nil, errNotImplemented
+// downloadFile fetches a single file from a dataset, using cache if enabled.
+func downloadFile(ctx context.Context, client *Client, cfg *config, date, filename string) ([]byte, error) {
+	// Try cache first
+	if cfg.useCache {
+		cached, err := cacheRead(cfg.cacheDir, date, filename)
+		if err != nil {
+			return nil, err
+		}
+		if cached != nil {
+			return cached, nil
+		}
+	}
+
+	// Download from GitHub
+	url := rawFileURL(date, filename)
+	data, err := client.fetchRaw(ctx, url)
+	if err != nil {
+		return nil, fmt.Errorf("downloading %s: %w", filename, err)
+	}
+
+	// Cache the result
+	if cfg.useCache {
+		if writeErr := cacheWrite(cfg.cacheDir, date, filename, data); writeErr != nil {
+			// Non-fatal: log but don't fail the download
+			_ = writeErr
+		}
+	}
+
+	return data, nil
+}
+
+// downloadAndParse fetches a file and parses it into a DataFrame.
+func downloadAndParse(ctx context.Context, client *Client, cfg *config, date, filename string) (*dataframe.DataFrame, error) {
+	data, err := downloadFile(ctx, client, cfg, date, filename)
+	if err != nil {
+		return nil, err
+	}
+	return parseDataFrame(filename, data)
+}
+
+// downloadAllFiles downloads all data files for a date and returns them as DataFrames.
+func downloadAllFiles(ctx context.Context, client *Client, cfg *config, date string) (map[string]*dataframe.DataFrame, error) {
+	files, err := listDatasetFiles(ctx, client, date)
+	if err != nil {
+		return nil, err
+	}
+
+	// Filter files if specific ones were requested
+	if len(cfg.files) > 0 {
+		files = filterFiles(files, cfg.files)
+	}
+
+	if len(files) == 0 {
+		return nil, fmt.Errorf("no data files found for %s", date)
+	}
+
+	result := make(map[string]*dataframe.DataFrame, len(files))
+	for _, f := range files {
+		df, err := downloadAndParse(ctx, client, cfg, date, f)
+		if err != nil {
+			return nil, fmt.Errorf("processing %s: %w", f, err)
+		}
+		result[fileBaseName(f)] = df
+	}
+	return result, nil
+}
+
+// filterFiles returns only files whose names match the requested list.
+// Matches with or without extension.
+func filterFiles(available, requested []string) []string {
+	want := make(map[string]bool, len(requested))
+	for _, r := range requested {
+		want[r] = true
+		want[fileBaseName(r)] = true
+	}
+
+	var result []string
+	for _, f := range available {
+		if want[f] || want[fileBaseName(f)] {
+			result = append(result, f)
+		}
+	}
+	return result
 }
