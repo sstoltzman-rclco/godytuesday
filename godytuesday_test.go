@@ -42,6 +42,8 @@ func mockGitHubServer(t *testing.T) (*httptest.Server, *Client) {
 			{Name: "readme.md", Path: "data/2024/2024-01-16/readme.md", Type: "file", DownloadURL: ""},
 			{Name: "polling_places.csv", Path: "data/2024/2024-01-16/polling_places.csv", Type: "file", DownloadURL: ""},
 			{Name: "metadata.json", Path: "data/2024/2024-01-16/metadata.json", Type: "file", DownloadURL: ""},
+			{Name: "01_words_means.png", Path: "data/2024/2024-01-16/01_words_means.png", Type: "file", DownloadURL: ""},
+			{Name: "chart.jpg", Path: "data/2024/2024-01-16/chart.jpg", Type: "file", DownloadURL: ""},
 		}
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(entries)

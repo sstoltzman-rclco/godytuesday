@@ -9,6 +9,19 @@ import (
 
 const contentsPath = "/repos/" + tidyTuesdayRepo + "/contents/data"
 
+// supportedDataExts lists file extensions that can be parsed into DataFrames.
+var supportedDataExts = map[string]bool{
+	".csv":  true,
+	".tsv":  true,
+	".json": true,
+}
+
+// isSupportedDataFile checks if a filename has a parseable data extension.
+func isSupportedDataFile(name string) bool {
+	ext := strings.ToLower(fileExt(name))
+	return supportedDataExts[ext]
+}
+
 // contentsURL builds the GitHub API URL for a dataset directory.
 func (c *Client) contentsURL(date string) string {
 	return c.baseURL + contentsPath + "/" + date[:4] + "/" + date
@@ -43,6 +56,9 @@ func listDatasetFiles(ctx context.Context, client *Client, date string) ([]strin
 		}
 		lower := strings.ToLower(e.Name)
 		if lower == "readme.md" || lower == "readme" {
+			continue
+		}
+		if !isSupportedDataFile(lower) {
 			continue
 		}
 		files = append(files, e.Name)

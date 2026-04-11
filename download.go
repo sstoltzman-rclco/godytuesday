@@ -36,16 +36,84 @@ func parseDataFrame(filename string, data []byte) (*dataframe.DataFrame, error) 
 	}
 }
 
-// parseJSON attempts to parse JSON data as an array of objects into a DataFrame.
+// parseJSON attempts to parse JSON data into a DataFrame.
+// Supports both JSON arrays of objects and single JSON objects.
 func parseJSON(data []byte) (*dataframe.DataFrame, error) {
+	// Try array of objects first (most common)
 	var records []map[string]interface{}
-	if err := json.Unmarshal(data, &records); err != nil {
-		return nil, fmt.Errorf("unmarshaling JSON array: %w", err)
+	if err := json.Unmarshal(data, &records); err == nil {
+		if len(records) == 0 {
+			df := dataframe.New()
+			return &df, nil
+		}
+		df := dataframe.LoadMaps(records)
+		if df.Err != nil {
+			return nil, df.Err
+		}
+		return &df, nil
 	}
-	if len(records) == 0 {
+
+	// Try single object (wrap in array)
+	var single map[string]interface{}
+	if err := json.Unmarshal(data, &single); err == nil {
+		// Check if values are arrays (columnar format like {"col1": [1,2], "col2": [3,4]})
+		isColumnar := false
+		for _, v := range single {
+			if _, ok := v.([]interface{}); ok {
+				isColumnar = true
+				break
+			}
+		}
+		if isColumnar {
+			return parseColumnarJSON(single)
+		}
+		// Single row object
+		df := dataframe.LoadMaps([]map[string]interface{}{single})
+		if df.Err != nil {
+			return nil, df.Err
+		}
+		return &df, nil
+	}
+
+	return nil, fmt.Errorf("JSON is not an array of objects or a single object")
+}
+
+// parseColumnarJSON handles JSON in columnar format: {"col1": [v1, v2], "col2": [v3, v4]}
+func parseColumnarJSON(data map[string]interface{}) (*dataframe.DataFrame, error) {
+	// Convert columnar to row-based
+	var nRows int
+	for _, v := range data {
+		arr, ok := v.([]interface{})
+		if ok {
+			nRows = len(arr)
+			break
+		}
+	}
+	if nRows == 0 {
 		df := dataframe.New()
 		return &df, nil
 	}
+
+	records := make([]map[string]interface{}, nRows)
+	for i := range records {
+		records[i] = make(map[string]interface{})
+	}
+	for col, v := range data {
+		arr, ok := v.([]interface{})
+		if !ok {
+			// Scalar value — repeat for all rows
+			for i := range records {
+				records[i][col] = v
+			}
+			continue
+		}
+		for i, val := range arr {
+			if i < nRows {
+				records[i][col] = val
+			}
+		}
+	}
+
 	df := dataframe.LoadMaps(records)
 	if df.Err != nil {
 		return nil, df.Err
